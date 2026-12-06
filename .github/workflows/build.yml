@@ -300,7 +300,7 @@ jobs:
           retention-days: 7
 
   publish-ssh-agents:
-    name: Attach SSH agents to release
+    name: Finalize release assets
     needs: [prepare, build]
     if: inputs.version != ''
     runs-on: ubuntu-22.04
@@ -329,6 +329,22 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ inputs.version }}
         run: gh release upload "$RELEASE_TAG" agent-assets/* --repo shuai132/GitUI --clobber
+      - name: Stamp the release update manifest with the source commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.version }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.sha }}
+        run: |
+          gh release download "$RELEASE_TAG" --repo shuai132/GitUI --pattern latest.json --output tauri-latest.json
+          jq -e --arg commit "$SOURCE_SHA" --arg version "${RELEASE_TAG#v}" '
+            if .version == $version and ($commit | test("^[0-9a-f]{40}$")) and
+              all(.platforms["darwin-aarch64", "linux-x86_64", "windows-x86_64"];
+                ((.url // "") | length) > 0 and ((.signature // "") | length) > 0)
+            then .commit = $commit
+            else error("Invalid version, source commit, or missing signed platform in latest.json")
+            end
+          ' tauri-latest.json > latest.json
+          gh release upload "$RELEASE_TAG" latest.json --repo shuai132/GitUI --clobber
 
   publish-development-update:
     name: Publish development update
